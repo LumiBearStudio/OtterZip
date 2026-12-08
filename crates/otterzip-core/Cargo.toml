@@ -39,6 +39,7 @@ tempfile    = { workspace = true }
 chardetng   = { workspace = true }
 encoding_rs = { workspace = true }
 sys-locale  = { workspace = true }
+unicode-normalization = { workspace = true }
 
 # CRC-32 (SIMD) — feed by the in-tree ZIP writer.
 crc32fast   = { workspace = true }

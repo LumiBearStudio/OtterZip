@@ -334,15 +334,17 @@ impl Archive {
         })
     }
 
-    /// Append a single file to a write-mode archive.
+    /// Append a single file to a write-mode archive. `entry_path` is stored
+    /// precomposed (NFC), like the names `add_dir_recursive` collects.
     pub fn add_file(&mut self, src: impl AsRef<Path>, entry_path: &str) -> Result<()> {
+        let entry_path = crate::backends::writer::nfc_entry_name(entry_path);
         let writer = self.writer_mut()?;
         let src = src.as_ref();
         let meta = fs::metadata(src)?;
         let modified = meta.modified().ok();
         let file = fs::File::open(src)?;
         let mut reader = std::io::BufReader::new(file);
-        writer.add_entry(entry_path, &mut reader, Some(meta.len()), false, modified)
+        writer.add_entry(&entry_path, &mut reader, Some(meta.len()), false, modified)
     }
 
     /// Remove an entry by name from a write-mode archive. Phase 8 G7

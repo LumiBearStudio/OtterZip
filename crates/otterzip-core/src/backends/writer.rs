@@ -7,6 +7,7 @@
 //! / `rollback`; this module is the thin per-format implementation that
 //! sits behind it.
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read};
 use std::path::{Path, PathBuf};
@@ -1748,6 +1749,21 @@ fn is_cancel_marker(io_err: &std::io::Error) -> bool {
     io_err.to_string().contains(CANCEL_MARKER)
 }
 
+/// Entry names go into archives precomposed (Unicode NFC).
+///
+/// macOS hands out many file names decomposed (NFD: `한` = `ᄒ` + `ᅡ` + `ᆫ`),
+/// and Windows Explorer, Bandizip and 7-Zip show NFD Hangul as loose jamo
+/// and NFD accents as separate marks. Everything else writes NFC, so the
+/// writer normalises once, on the way in. ASCII and already-NFC names (the
+/// Windows norm) come back borrowed, without allocating.
+pub fn nfc_entry_name(name: &str) -> Cow<'_, str> {
+    use unicode_normalization::{is_nfc_quick, IsNormalized, UnicodeNormalization};
+    match is_nfc_quick(name.chars()) {
+        IsNormalized::Yes => Cow::Borrowed(name),
+        IsNormalized::No | IsNormalized::Maybe => Cow::Owned(name.nfc().collect()),
+    }
+}
+
 fn compose_entry_name(root: &Path, current: &Path, entry_prefix: &str) -> String {
     let rel = current.strip_prefix(root).unwrap_or(current);
     // Normalise to forward slash per CLAUDE.md rule 3.
@@ -1759,12 +1775,16 @@ fn compose_entry_name(root: &Path, current: &Path, entry_prefix: &str) -> String
         })
         .collect::<Vec<_>>()
         .join("/");
-    if entry_prefix.is_empty() {
+    let name = if entry_prefix.is_empty() {
         rel_str
     } else if rel_str.is_empty() {
         entry_prefix.to_string()
     } else {
         format!("{}/{}", entry_prefix.trim_end_matches('/'), rel_str)
+    };
+    match nfc_entry_name(&name) {
+        Cow::Borrowed(_) => name,
+        Cow::Owned(nfc) => nfc,
     }
 }
 
