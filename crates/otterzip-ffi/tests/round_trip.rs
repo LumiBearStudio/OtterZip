@@ -151,7 +151,8 @@ fn extract_all_via_ffi_with_progress_callback() {
         follow_symlinks: 0,
         block_path_traversal: 1,
         preserve_zone_identifier: 0, // PR-7A: off for round-trip test
-        _reserved: [0; 2],
+        skip_macos_metadata: 0,
+        _reserved: [0; 1],
         max_compression_ratio: 1000,
         max_total_compression_ratio: 100,
         max_total_output_bytes: 16 * 1024 * 1024 * 1024,

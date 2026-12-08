@@ -111,7 +111,14 @@ typedef struct {
    * the safe "off" default automatically.
    */
   uint8_t preserve_zone_identifier;
-  uint8_t _reserved[2];
+  /**
+   * ABI v10: skip `__MACOSX/` and AppleDouble `._name` entries
+   * (`otterzip_core::ExtractOptions::skip_macos_metadata`). Takes the
+   * second of the original reserved padding bytes, so the layout is
+   * unchanged and callers that zero the struct keep extracting everything.
+   */
+  uint8_t skip_macos_metadata;
+  uint8_t _reserved[1];
   /**
    * ZIP-bomb defence threshold. `0` disables the check; otherwise an
    * entry whose uncompressed/compressed ratio strictly exceeds this

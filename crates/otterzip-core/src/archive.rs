@@ -18,7 +18,7 @@ use crate::backends::{
 use crate::entry::EntryIter;
 use crate::error::{Result, OtterzipError};
 use crate::format::{detect, ArchiveFormat};
-use crate::options::{CreateOptions, ExtractOptions, OverwritePolicy};
+use crate::options::{is_macos_metadata, CreateOptions, ExtractOptions, OverwritePolicy};
 use crate::progress::{Progress, ProgressPhase, ProgressSink};
 
 #[repr(u32)]
@@ -833,6 +833,11 @@ impl Archive {
                     path: entry.path.clone(),
                     target: String::new(),
                 });
+                report.entries_skipped += 1;
+                continue;
+            }
+
+            if opts.skip_macos_metadata && is_macos_metadata(&entry.path) {
                 report.entries_skipped += 1;
                 continue;
             }

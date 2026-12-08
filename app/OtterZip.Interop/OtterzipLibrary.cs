@@ -17,7 +17,7 @@ public static class OtterzipLibrary
     /// a different ABI would be read at the wrong size and silently corrupt
     /// options/reports. Bump this in lockstep whenever the FFI contract changes.
     /// </summary>
-    public const uint ExpectedAbiVersion = 9;
+    public const uint ExpectedAbiVersion = 10;
 
     private static readonly System.Threading.Lock s_initLock = new();
     private static bool s_initialized;

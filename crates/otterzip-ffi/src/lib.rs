@@ -74,7 +74,12 @@ use std::os::raw::c_char;
 /// v8 consumers that read only the leading fields stay binary-
 /// compatible — the additional bytes are zero on every non-streaming
 /// tick and ignored by callers that don't look for them.
-const ABI_VERSION: u32 = 9;
+///
+/// v10 (2026-12-08, macOS port): `OtterzipExtractOptions` takes one of
+/// its reserved padding bytes as `skip_macos_metadata` (skip `__MACOSX/`
+/// and `._name` entries). Same size and field offsets as v9, and `0`
+/// keeps v9 behaviour, so a v9 caller only needs its version check bumped.
+const ABI_VERSION: u32 = 10;
 
 /// Returns a pointer to a null-terminated static version string.
 ///

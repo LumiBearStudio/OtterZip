@@ -712,6 +712,12 @@ impl RarBackend {
             }
             idx = idx.saturating_add(1);
 
+            if ctx.opts.skip_macos_metadata && crate::options::is_macos_metadata(&path_str) {
+                ar = at_file.skip().map_err(|e| self.map_unrar(e, Some(&ectx)))?;
+                ctx.report.entries_skipped += 1;
+                continue;
+            }
+
             // BOMB GATE, PRE-WRITE. Mandatory, not polish: `check_zip_bomb` is
             // INERT for RAR (`compressed_size == 0` bails at archive.rs:1356),
             // `__copy_capped` cannot wrap a sink that does not exist on this

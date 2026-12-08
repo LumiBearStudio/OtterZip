@@ -283,6 +283,11 @@ impl TarBackend {
                 continue;
             }
 
+            if ctx.opts.skip_macos_metadata && crate::options::is_macos_metadata(&path_str) {
+                ctx.report.entries_skipped += 1;
+                continue;
+            }
+
             let out_path =
                 match crate::archive::__resolve_output_path_streaming(
                     ctx.dest_root,

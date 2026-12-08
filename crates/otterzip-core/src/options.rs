@@ -62,6 +62,15 @@ pub struct ExtractOptions {
     /// Default: `true` (security-first). Toggle: `Settings_PreserveZoneIdentifier`.
     /// Windows-only; on other platforms the writer is a no-op regardless.
     pub preserve_zone_identifier: bool,
+    /// Leave out the macOS metadata Mac-made archives carry: everything under
+    /// a `__MACOSX/` folder (the resource-fork shadows Finder's "Compress"
+    /// adds to every zip) and `AppleDouble` `._name` files (extended
+    /// attributes, common in tarballs made on a Mac). Neither is user content; outside
+    /// Archive Utility it only shows up as clutter. Skipped entries count in
+    /// `ExtractReport::entries_skipped`. See [`is_macos_metadata`].
+    ///
+    /// Default: `false` — extract everything (the behaviour before ABI v10).
+    pub skip_macos_metadata: bool,
 }
 
 impl Default for ExtractOptions {
@@ -93,6 +102,7 @@ impl Default for ExtractOptions {
             entry_filter: None,
             password: None,
             preserve_zone_identifier: true,
+            skip_macos_metadata: false,
         }
     }
 }
@@ -168,6 +178,23 @@ pub const SYSTEM_METADATA_FOLDERS: &[&str] = &[
     ".fseventsd",
     ".TemporaryItems",
 ];
+
+/// Returns `true` for an archive entry that is macOS metadata, not user content.
+///
+/// That is any path inside a `__MACOSX` folder, or an `AppleDouble` shadow
+/// file (`._<name>`). `entry_path` is the in-archive path (`/` or `\`
+/// separated). Used by [`ExtractOptions::skip_macos_metadata`].
+#[must_use]
+pub fn is_macos_metadata(entry_path: &str) -> bool {
+    let mut last = "";
+    for component in entry_path.split(['/', '\\']).filter(|c| !c.is_empty()) {
+        if component == "__MACOSX" {
+            return true;
+        }
+        last = component;
+    }
+    last.len() > 2 && last.starts_with("._")
+}
 
 /// Returns `true` if the given path's basename / any component matches the
 /// OS-noise lists above, or if the basename is an AppleDouble shadow

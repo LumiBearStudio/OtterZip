@@ -607,6 +607,11 @@ impl ZipBackend {
                 return;
             }
 
+            if opts.skip_macos_metadata && crate::options::is_macos_metadata(&entry.path) {
+                entries_skipped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return;
+            }
+
             let out_path =
                 match resolve_output_path(&dest_root, &entry.path, &opts, entry.is_directory)
                 {

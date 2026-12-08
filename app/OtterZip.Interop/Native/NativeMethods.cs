@@ -26,7 +26,10 @@ internal unsafe struct OtterzipExtractOptions
     /// Reuses the first reserved byte — older callers sending 0 get the safe
     /// "off" default.</summary>
     public byte PreserveZoneIdentifier;
-    public byte Reserved1;
+    /// <summary>ABI v10: skip <c>__MACOSX/</c> and AppleDouble <c>._name</c>
+    /// entries. Reuses the second reserved byte — 0 keeps extracting
+    /// everything (the v9 behaviour).</summary>
+    public byte SkipMacosMetadata;
     public byte Reserved2;
     public uint MaxCompressionRatio;
     public uint MaxTotalCompressionRatio;

@@ -308,7 +308,7 @@ public sealed class Archive : IDisposable
             FollowSymlinks = 0,
             BlockPathTraversal = 1,
             PreserveZoneIdentifier = preserveZoneIdentifier ? (byte)1 : (byte)0,
-            Reserved1 = 0,
+            SkipMacosMetadata = 0, // Windows keeps __MACOSX / ._ entries, as before
             Reserved2 = 0,
             MaxCompressionRatio = 1000,
             // Matched to the per-entry cap. 100 was lower than the per-entry

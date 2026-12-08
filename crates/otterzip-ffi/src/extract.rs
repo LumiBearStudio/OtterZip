@@ -31,7 +31,12 @@ pub struct OtterzipExtractOptions {
     /// padding bytes — older callers initialising the struct to zero get
     /// the safe "off" default automatically.
     pub preserve_zone_identifier: u8,
-    pub _reserved: [u8; 2],
+    /// ABI v10: skip `__MACOSX/` and AppleDouble `._name` entries
+    /// (`otterzip_core::ExtractOptions::skip_macos_metadata`). Takes the
+    /// second of the original reserved padding bytes, so the layout is
+    /// unchanged and callers that zero the struct keep extracting everything.
+    pub skip_macos_metadata: u8,
+    pub _reserved: [u8; 1],
     /// ZIP-bomb defence threshold. `0` disables the check; otherwise an
     /// entry whose uncompressed/compressed ratio strictly exceeds this
     /// limit aborts extraction. Default in [`otterzip_core::ExtractOptions`]
@@ -244,6 +249,7 @@ pub extern "C" fn otterzip_archive_extract_all(
             }),
             password: password.map(|p| zeroize::Zeroizing::new(p.to_owned())),
             preserve_zone_identifier: opts_c.preserve_zone_identifier != 0,
+            skip_macos_metadata: opts_c.skip_macos_metadata != 0,
         };
 
         let mut report = OtterzipExtractReport::default();

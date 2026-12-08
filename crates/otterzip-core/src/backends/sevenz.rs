@@ -202,6 +202,11 @@ impl SevenZBackend {
                     return Ok(true);
                 }
 
+                if opts.skip_macos_metadata && crate::options::is_macos_metadata(&path_str) {
+                    report_cell.borrow_mut().entries_skipped += 1;
+                    return Ok(true);
+                }
+
                 let out_path =
                     match crate::archive::__resolve_output_path_streaming(
                         dest_root,
