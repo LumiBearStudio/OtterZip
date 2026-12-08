@@ -214,7 +214,8 @@ uint32_t otterzip_abi_version(void);
  *
  * Side effect (Phase perf-diag, 2026-05-13): installs a global
  * `tracing` subscriber writing to `%TEMP%\otterzip\otterzip.log`
- * on Windows (and `/tmp/otterzip/otterzip.log` elsewhere). Filter
+ * on Windows (and `$TMPDIR/otterzip/otterzip.log` elsewhere — the
+ * container's tmp under the macOS App Sandbox). Filter
  * honours the `OTTERZIP_LOG` env var when set, defaults to
  * `info,otterzip_core=debug,otterzip_ffi=debug`. The guard is
  * leaked so the file appender keeps flushing for the entire process

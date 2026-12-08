@@ -95,7 +95,8 @@ pub extern "C" fn otterzip_abi_version() -> u32 {
 ///
 /// Side effect (Phase perf-diag, 2026-05-13): installs a global
 /// `tracing` subscriber writing to `%TEMP%\otterzip\otterzip.log`
-/// on Windows (and `/tmp/otterzip/otterzip.log` elsewhere). Filter
+/// on Windows (and `$TMPDIR/otterzip/otterzip.log` elsewhere — the
+/// container's tmp under the macOS App Sandbox). Filter
 /// honours the `OTTERZIP_LOG` env var when set, defaults to
 /// `info,otterzip_core=debug,otterzip_ffi=debug`. The guard is
 /// leaked so the file appender keeps flushing for the entire process
@@ -155,10 +156,25 @@ fn log_dir() -> std::path::PathBuf {
             return std::path::PathBuf::from(temp).join("otterzip");
         }
     }
-    std::path::PathBuf::from("/tmp/otterzip")
+    // Not a hard-coded `/tmp`: inside the macOS App Sandbox `/tmp` is not
+    // writable, and `temp_dir()` (`$TMPDIR`) is the app's own container tmp.
+    std::env::temp_dir().join("otterzip")
 }
 
 #[no_mangle]
 pub extern "C" fn otterzip_shutdown() {
     // TODO(track-f): graceful shutdown hooks
+}
+
+#[cfg(test)]
+mod log_dir_tests {
+    #[test]
+    fn log_dir_is_an_otterzip_folder_in_the_temp_dir() {
+        let dir = super::log_dir();
+        assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some("otterzip"));
+        // Off Windows it must follow `$TMPDIR` (the App Sandbox container's
+        // tmp on macOS), never a hard-coded `/tmp`.
+        #[cfg(not(windows))]
+        assert_eq!(dir, std::env::temp_dir().join("otterzip"));
+    }
 }
