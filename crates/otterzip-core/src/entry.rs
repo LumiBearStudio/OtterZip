@@ -15,6 +15,9 @@ pub struct Entry {
     pub compression: CompressionMethod,
     pub encryption: EncryptionMethod,
     pub crc32: Option<u32>,
+    /// When the entry was last modified. ZIP and RAR keep the maker's local
+    /// wall clock with no zone, so it is read as this machine's local time,
+    /// unless a ZIP extra field gives the UTC instant (`crate::dos_time`).
     pub modified: Option<SystemTime>,
     pub accessed: Option<SystemTime>,
     pub created: Option<SystemTime>,

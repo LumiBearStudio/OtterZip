@@ -88,7 +88,7 @@ use std::cell::{Cell, RefCell};
 use std::io::{self, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use unrar::error::{Code, UnrarError, When};
 use unrar::{Archive as RarArchive, FileHeader, VolumeInfo};
@@ -934,46 +934,11 @@ fn header_to_entry(h: &FileHeader) -> Entry {
 
 /// RAR packs mtime into ONE u32 in MS-DOS format — high half date, low half time
 /// (`D->FileTime = hd->mtime.GetDos()`, dll.cpp:274; the bit layout is at
-/// timefn.cpp:199-206). It is NOT a Unix epoch value, and like ZIP's it is local
-/// time with no zone recorded. Decoded the same way the ZIP backends decode
-/// theirs so `Entry.modified` stays consistent across formats; the civil-date
-/// arithmetic is Howard Hinnant's, copied from `backends/zip.rs` for the same
-/// reason `lenient_zip.rs` copies it.
+/// timefn.cpp:199-206). It is NOT a Unix epoch value: like ZIP's it is the
+/// local wall clock, with no zone recorded (`GetDos` converts to local time).
+/// Decoded by the same `crate::dos_time` rule as the ZIP backends.
 fn dos_time_to_system_time(file_time: u32) -> Option<SystemTime> {
-    let dos_date = (file_time >> 16) as u16;
-    let dos_time = (file_time & 0xFFFF) as u16;
-    if dos_date == 0 && dos_time == 0 {
-        return None;
-    }
-    let year = ((dos_date >> 9) as i32) + 1980;
-    let month = u32::from((dos_date >> 5) & 0x0f);
-    let day = u32::from(dos_date & 0x1f);
-    let hour = u32::from(dos_time >> 11);
-    let minute = u32::from((dos_time >> 5) & 0x3f);
-    let second = u32::from((dos_time & 0x1f) * 2);
-
-    let days = days_from_civil(year, month, day)?;
-    let secs = i64::from(days) * 86_400
-        + i64::from(hour) * 3600
-        + i64::from(minute) * 60
-        + i64::from(second);
-    let secs_u64 = u64::try_from(secs).ok()?;
-    Some(UNIX_EPOCH + Duration::from_secs(secs_u64))
-}
-
-fn days_from_civil(year: i32, month: u32, day: u32) -> Option<i32> {
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let civil_year = if month <= 2 { year - 1 } else { year };
-    let era = civil_year.div_euclid(400);
-    let yoe = u32::try_from(civil_year.rem_euclid(400)).ok()?;
-    let month_offset = if month > 2 { month - 3 } else { month + 9 };
-    let doy = (153 * month_offset + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era.checked_mul(146_097)?
-        .checked_add(i32::try_from(doe).ok()?)?
-        .checked_sub(719_468)
+    crate::dos_time::dos_to_system_time((file_time >> 16) as u16, (file_time & 0xFFFF) as u16)
 }
 
 /// RAII scratch, created INSIDE `dest_root` so that `harvest` → `fs::rename` is a

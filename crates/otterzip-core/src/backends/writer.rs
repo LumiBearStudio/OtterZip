@@ -1972,11 +1972,13 @@ impl ArchiveWriter for ZipxWriterBackend {
         data: &mut dyn Read,
         _size_hint: Option<u64>,
         is_directory: bool,
-        _modified: Option<SystemTime>,
+        modified: Option<SystemTime>,
     ) -> Result<()> {
-        // Timestamp preservation for the zip-rs-backed ZIPX writer is a
-        // follow-up: it needs a SystemTime → zip::DateTime civil conversion
-        // distinct from the in-tree DOS path. Mainstream ZIP/tar/7z preserve.
+        // zip-rs has no clock of its own here (its `time` feature is off), so
+        // without this every entry would be dated 1980-01-01.
+        let stamp =
+            crate::dos_time::system_time_to_zip_datetime(modified.unwrap_or_else(SystemTime::now));
+        let options = self.options.last_modified_time(stamp);
         let writer = self
             .inner
             .as_mut()
@@ -1984,7 +1986,7 @@ impl ArchiveWriter for ZipxWriterBackend {
         if is_directory {
             // Directory records carry no data, so no encryption layer.
             writer
-                .add_directory(entry_path, self.options)
+                .add_directory(entry_path, options)
                 .map_err(map_zip_err)?;
             return Ok(());
         }
@@ -1993,14 +1995,12 @@ impl ArchiveWriter for ZipxWriterBackend {
         // cannot be stored on the struct — it lives only for this call.
         match self.password.as_ref() {
             Some(pw) => {
-                let enc = self
-                    .options
-                    .with_aes_encryption(zip::AesMode::Aes256, pw.as_str());
+                let enc = options.with_aes_encryption(zip::AesMode::Aes256, pw.as_str());
                 writer.start_file(entry_path, enc).map_err(map_zip_err)?;
             }
             None => {
                 writer
-                    .start_file(entry_path, self.options)
+                    .start_file(entry_path, options)
                     .map_err(map_zip_err)?;
             }
         }
@@ -2091,13 +2091,15 @@ impl ArchiveWriter for EncryptedZipWriterBackend {
         data: &mut dyn Read,
         _size_hint: Option<u64>,
         is_directory: bool,
-        _modified: Option<SystemTime>,
+        modified: Option<SystemTime>,
     ) -> Result<()> {
-        // Same follow-up as the ZIPX writer: preserving timestamps through
-        // zip-rs needs a SystemTime → zip::DateTime conversion. Plain (unencrypted)
-        // ZIP goes through the in-tree writer, which does preserve.
+        // As in the ZIPX writer: give zip-rs the time, or it writes 1980-01-01.
+        let stamp =
+            crate::dos_time::system_time_to_zip_datetime(modified.unwrap_or_else(SystemTime::now));
         if is_directory {
-            let opts = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+            let opts = zip::write::SimpleFileOptions::default()
+                .unix_permissions(0o755)
+                .last_modified_time(stamp);
             let writer = self.inner.as_mut().ok_or(OtterzipError::InvalidArgument(
                 "encrypted zip writer already committed",
             ))?;
@@ -2110,6 +2112,7 @@ impl ArchiveWriter for EncryptedZipWriterBackend {
             .compression_method(self.method)
             .compression_level(self.level)
             .unix_permissions(0o644)
+            .last_modified_time(stamp)
             .with_aes_encryption(zip::AesMode::Aes256, self.password.as_str());
         let writer = self.inner.as_mut().ok_or(OtterzipError::InvalidArgument(
             "encrypted zip writer already committed",

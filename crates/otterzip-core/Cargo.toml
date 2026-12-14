@@ -44,6 +44,9 @@ unicode-normalization = { workspace = true }
 # CRC-32 (SIMD) — feed by the in-tree ZIP writer.
 crc32fast   = { workspace = true }
 
+# Local time zone for ZIP / RAR MS-DOS times (`src/dos_time.rs`).
+chrono      = { workspace = true }
+
 # Note: the libarchive fallback (compress-tools, `libarchive-fallback`
 # feature) was retired at the v1.0 sprint. The lenient route now lives
 # in-tree at `src/backends/lenient_zip.rs` — pure Rust, no system deps.

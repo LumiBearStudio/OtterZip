@@ -27,6 +27,12 @@ zeroize   = { version = "1", features = ["derive"] }
 rayon     = "1"
 memmap2   = "0.9"
 
+# --- time ---
+# ZIP and RAR store local wall-clock times (MS-DOS date and time, no zone);
+# reading and writing them needs the machine's time zone, DST included.
+# `clock` brings `Local` (tz database on Unix, the Win32 API on Windows).
+chrono      = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
 # --- compression backends ---
 libdeflater = "1"
 zstd        = "0.13"

@@ -41,8 +41,9 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
+use crate::dos_time::system_time_to_dos;
 use crate::error::{OtterzipError, Result};
 
 // === Format constants ================================================
@@ -1550,25 +1551,6 @@ fn flate2_streaming(input: &[u8], level: u8) -> Result<Vec<u8>> {
     encoder.finish().map_err(OtterzipError::Io)
 }
 
-/// An arbitrary instant formatted as the DOS (time, date) pair ZIP stores.
-/// 2-second resolution, clamped to the format's 1980-2107 window. The epoch
-/// seconds are fed straight through `epoch_to_civil` with no timezone shift —
-/// the read side (`lenient_zip::dos_time_to_system_time`) decodes the same
-/// fields the same way, so a source mtime round-trips byte-identically through
-/// create → extract.
-pub(crate) fn system_time_to_dos(t: SystemTime) -> (u16, u16) {
-    let secs = t
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let (year, month, day, hour, minute, second) = epoch_to_civil(secs);
-    let year_clamped = year.max(1980).min(2107);
-    let dos_date = (((year_clamped - 1980) as u16) << 9)
-        | ((month as u16) << 5)
-        | (day as u16);
-    let dos_time = ((hour as u16) << 11) | ((minute as u16) << 5) | ((second / 2) as u16);
-    (dos_time, dos_date)
-}
 
 /// The DOS (time, date) pair to stamp on an entry: the source file's `modified`
 /// instant when preservation is on and it is known, otherwise wall-clock now.
@@ -1581,36 +1563,10 @@ pub(crate) fn dos_datetime_for(modified: Option<SystemTime>) -> (u16, u16) {
     }
 }
 
-/// Current wall-clock time formatted as the DOS date + time pair
-/// ZIP stores. 2-second resolution, no timezone — interpret as
-/// local wall-clock (which is what every ZIP tool does in practice,
-/// despite the spec being silent on the matter).
+/// Current time as the DOS (time, date) pair ZIP stores: local wall
+/// clock, 2-second steps (`crate::dos_time`).
 fn current_dos_datetime() -> (u16, u16) {
     system_time_to_dos(SystemTime::now())
-}
-
-/// Inverse of Howard Hinnant's `days_from_civil` — turn an epoch
-/// second count into (year, month, day, hour, minute, second). Same
-/// algorithm shape the read side uses in `lenient_zip.rs` so both
-/// sides round-trip a timestamp byte-identically.
-fn epoch_to_civil(epoch_secs: u64) -> (i32, u32, u32, u32, u32, u32) {
-    let days_since_epoch = (epoch_secs / 86_400) as i64;
-    let time_in_day = (epoch_secs % 86_400) as u32;
-    let hour = time_in_day / 3600;
-    let minute = (time_in_day / 60) % 60;
-    let second = time_in_day % 60;
-
-    let z = days_since_epoch + 719_468;
-    let era = if z >= 0 { z / 146_097 } else { (z - 146_096) / 146_097 };
-    let doe = (z - era * 146_097) as u64; // 0..146_096
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // 0..399
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // 0..365
-    let mp = (5 * doy + 2) / 153; // 0..11
-    let d = doy - (153 * mp + 2) / 5 + 1; // 1..31
-    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // 1..12
-    let y = if m <= 2 { y + 1 } else { y };
-    (y as i32, m as u32, d as u32, hour, minute, second)
 }
 
 // === Tests ============================================================
@@ -1663,28 +1619,8 @@ mod tests {
     }
 
     #[test]
-    fn dos_datetime_round_trip_via_civil() {
-        // Pin to known epoch values rather than wall-clock derived
-        // expectations — the algorithm correctness check is what we
-        // care about here, the locale-dependent `current_dos_datetime`
-        // is exercised through the round-trip tests above.
-        //
-        // Epoch second 0 = 1970-01-01 00:00:00 UTC.
-        assert_eq!(epoch_to_civil(0), (1970, 1, 1, 0, 0, 0));
-        // 86400 sec later = 1970-01-02 00:00:00 UTC.
-        assert_eq!(epoch_to_civil(86_400), (1970, 1, 2, 0, 0, 0));
-        // 2000-01-01 00:00:00 UTC = 946_684_800.
-        assert_eq!(epoch_to_civil(946_684_800), (2000, 1, 1, 0, 0, 0));
-        // Mid-day 2026-05-14: epoch second 1_778_761_200 →
-        // 2026-05-14 12:20:00 UTC. Pinned so a future change in
-        // the helper can't silently drift the encoded timestamps.
-        assert_eq!(
-            epoch_to_civil(1_778_761_200),
-            (2026, 5, 14, 12, 20, 0)
-        );
-
-        // current_dos_datetime sanity — encoded date in valid window,
-        // hour field 0..24.
+    fn current_dos_datetime_is_in_range() {
+        // The conversion itself is tested in `crate::dos_time`.
         let (dos_time, dos_date) = current_dos_datetime();
         let year_part = (dos_date >> 9) as u32 + 1980;
         assert!((1980..=2107).contains(&year_part));

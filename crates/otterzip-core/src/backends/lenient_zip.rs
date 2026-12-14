@@ -50,7 +50,6 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rayon::prelude::*;
 use zeroize::Zeroizing;
@@ -1260,7 +1259,10 @@ fn parse_cdfh(buf: &[u8], file_size: u64) -> CdfhParse {
     } else {
         EncryptionMethod::None
     };
-    let modified = dos_to_systime(mdate, mtime);
+    // Same rule as the strict backend (`crate::dos_time`): an extended
+    // timestamp / NTFS UTC instant first, else MS-DOS time as local time.
+    let modified = crate::dos_time::extra_field_mtime(extra_bytes)
+        .or_else(|| crate::dos_time::dos_to_system_time(mdate, mtime));
     let comment = if comment_bytes.is_empty() {
         None
     } else {
@@ -1396,50 +1398,6 @@ fn map_method(method: u16) -> CompressionMethod {
         98 => CompressionMethod::Ppmd,
         _ => CompressionMethod::Unknown,
     }
-}
-
-/// Convert an MS-DOS date + time pair into a `SystemTime`. DOS time is
-/// the same format the `zip` crate decodes — using the same Howard
-/// Hinnant civil-from-days algorithm keeps the lenient backend's
-/// `Entry.modified` byte-identical to the strict backend's for the
-/// regression-test parity assertion.
-fn dos_to_systime(dos_date: u16, dos_time: u16) -> Option<SystemTime> {
-    if dos_date == 0 && dos_time == 0 {
-        return None;
-    }
-    let year = ((dos_date >> 9) as i32) + 1980;
-    let month = u32::from((dos_date >> 5) & 0x0f);
-    let day = u32::from(dos_date & 0x1f);
-    let hour = u32::from(dos_time >> 11);
-    let minute = u32::from((dos_time >> 5) & 0x3f);
-    let second = u32::from((dos_time & 0x1f) * 2);
-
-    let days = days_from_civil(year, month, day)?;
-    let secs = i64::from(days) * 86_400
-        + i64::from(hour) * 3600
-        + i64::from(minute) * 60
-        + i64::from(second);
-    let secs_u64 = u64::try_from(secs).ok()?;
-    Some(UNIX_EPOCH + Duration::from_secs(secs_u64))
-}
-
-/// Days since 1970-01-01 for a (proleptic Gregorian) date. Copied from
-/// `backends/zip.rs` so the lenient and strict backends agree on the
-/// epoch arithmetic (the parity test wants byte-identical `Entry`s,
-/// including `modified`).
-fn days_from_civil(year: i32, month: u32, day: u32) -> Option<i32> {
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let civil_year = if month <= 2 { year - 1 } else { year };
-    let era = civil_year.div_euclid(400);
-    let yoe = u32::try_from(civil_year.rem_euclid(400)).ok()?;
-    let month_offset = if month > 2 { month - 3 } else { month + 9 };
-    let doy = (153 * month_offset + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era.checked_mul(146_097)?
-        .checked_add(i32::try_from(doe).ok()?)?
-        .checked_sub(719_468)
 }
 
 // === Internal probe (Day 1 test surface) ==============================
@@ -1701,20 +1659,5 @@ mod tests {
             Err(other) => panic!("expected Corrupted, got {other:?}"),
             Ok(_) => panic!("3-byte file should not parse as a ZIP"),
         }
-    }
-
-    #[test]
-    fn dos_time_round_trip_is_sane() {
-        // 1990-06-15 12:30:00 UTC. Hand-encode the DOS date/time bit
-        // layout (APPNOTE.TXT §4.4.6) and decode it; the result must
-        // round-trip to the matching epoch second.
-        let dos_date = ((1990u16 - 1980) << 9) | (6u16 << 5) | 15;
-        let dos_time = (12u16 << 11) | (30u16 << 5);
-        let st = dos_to_systime(dos_date, dos_time).unwrap();
-        let secs = st.duration_since(UNIX_EPOCH).unwrap().as_secs();
-        // 1990-01-01 00:00:00 UTC = 631_152_000 epoch seconds; add 165
-        // days (Jan 31 + Feb 28 + Mar 31 + Apr 30 + May 31 + 14) for
-        // 1990-06-15 00:00:00 = 645_408_000, then +12h30m = 645_453_000.
-        assert_eq!(secs, 645_453_000);
     }
 }

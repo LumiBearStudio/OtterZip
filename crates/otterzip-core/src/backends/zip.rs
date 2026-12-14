@@ -931,10 +931,9 @@ fn entry_at(archive: &mut ZipArchive<ZipReader>, i: usize, decoded_name: &str) -
     };
 
     let crc32 = Some(zf.crc32());
-    // `last_modified()` in zip 2.x returns `Option<DateTime>`. If a future
-    // version reverts to plain `DateTime`, collapse the `.and_then(...)`
-    // to a direct conversion.
-    let modified = zf.last_modified().and_then(zip_datetime_to_system_time);
+    // The extended-timestamp / NTFS UTC instant when there is one, else the
+    // MS-DOS time as local wall clock (see `crate::dos_time`).
+    let modified = crate::dos_time::zip_entry_modified(&zf);
     let comment_raw = zf.comment();
     let comment = if comment_raw.is_empty() {
         None
@@ -1184,41 +1183,3 @@ fn map_compression(m: zip::CompressionMethod) -> CompressionMethod {
     }
 }
 
-/// Convert a `zip::DateTime` to a `SystemTime`.
-///
-/// ZIP stores DOS-era wall-clock with 2-second resolution and no timezone,
-/// so the result is interpreted as UTC. This is lossy by design.
-#[allow(clippy::needless_pass_by_value)] // DateTime is Copy-ish, trivial
-fn zip_datetime_to_system_time(dt: zip::DateTime) -> Option<std::time::SystemTime> {
-    let year = i32::from(dt.year());
-    let month = u32::from(dt.month());
-    let day = u32::from(dt.day());
-    let hour = u32::from(dt.hour());
-    let minute = u32::from(dt.minute());
-    let second = u32::from(dt.second());
-
-    let days = days_from_civil(year, month, day)?;
-    let secs = i64::from(days) * 86_400
-        + i64::from(hour) * 3600
-        + i64::from(minute) * 60
-        + i64::from(second);
-    let secs_u64 = u64::try_from(secs).ok()?;
-    Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs_u64))
-}
-
-/// Days since 1970-01-01 for a (proleptic Gregorian) date.
-/// Howard Hinnant's civil-from-days algorithm (inverse); O(1), branchless.
-fn days_from_civil(year: i32, month: u32, day: u32) -> Option<i32> {
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let civil_year = if month <= 2 { year - 1 } else { year };
-    let era = civil_year.div_euclid(400);
-    let yoe = u32::try_from(civil_year.rem_euclid(400)).ok()?; // 0..=399
-    let month_offset = if month > 2 { month - 3 } else { month + 9 };
-    let doy = (153 * month_offset + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era.checked_mul(146_097)?
-        .checked_add(i32::try_from(doe).ok()?)?
-        .checked_sub(719_468)
-}

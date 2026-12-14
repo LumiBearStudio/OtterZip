@@ -13,8 +13,19 @@ use otterzip_core::options::{ExtractOptions, OverwritePolicy};
 use otterzip_core::{Archive, OpenMode};
 use tempfile::tempdir;
 
-/// 1990-06-15 12:00:00 — comfortably outside any plausible "now".
+/// 1990-06-15 12:00:00 UTC — comfortably outside any plausible "now".
 const OLD_UNIX_SECS: u64 = 645_451_200;
+
+/// The same wall clock, 1990-06-15 12:00:00, as ZIP stores it: MS-DOS
+/// time is local time, so this is 12:00 on this machine's clock.
+fn zip_old_secs() -> u64 {
+    use chrono::TimeZone;
+    chrono::Local
+        .with_ymd_and_hms(1990, 6, 15, 12, 0, 0)
+        .single()
+        .expect("1990-06-15 12:00 exists in every zone")
+        .timestamp() as u64
+}
 
 fn build_zip_with_old_mtime(out: &Path, name: &str, body: &[u8]) {
     let f = fs::File::create(out).unwrap();
@@ -50,8 +61,8 @@ fn extract_preserves_the_archived_mtime() {
         );
         assert_eq!(
             e.modified.map(secs),
-            Some(OLD_UNIX_SECS),
-            "fixture sanity: the archive must carry the 1990 stamp"
+            Some(zip_old_secs()),
+            "fixture sanity: the archive must carry the 1990 stamp (local time)"
         );
     }
 
@@ -84,7 +95,7 @@ fn extract_preserves_the_archived_mtime() {
 
     assert_eq!(
         secs(got),
-        OLD_UNIX_SECS,
+        zip_old_secs(),
         "preserve_timestamps=true, but the extracted file was stamped with \
          wall-clock now instead of the archived 1990 mtime"
     );

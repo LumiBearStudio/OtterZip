@@ -31,6 +31,7 @@ pub mod options;
 pub mod progress;
 
 mod backends;
+mod dos_time;
 
 // Re-exports — crate root shortcuts
 pub use archive::{
