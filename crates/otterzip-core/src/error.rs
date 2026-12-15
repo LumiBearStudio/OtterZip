@@ -19,7 +19,7 @@ pub enum OtterzipError {
     #[error("wrong password")]
     WrongPassword,
 
-    #[error("missing volume {index}")]
+    #[error("missing volume {index}{}", expected_name.as_deref().map(|n| format!(": {n}")).unwrap_or_default())]
     MissingVolume { index: u32, expected_name: Option<String> },
 
     #[error("operation canceled")]

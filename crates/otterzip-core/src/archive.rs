@@ -344,6 +344,7 @@ impl Archive {
         let modified = meta.modified().ok();
         let file = fs::File::open(src)?;
         let mut reader = std::io::BufReader::new(file);
+        writer.set_next_unix_mode(crate::backends::zip_writer::source_unix_mode(src));
         writer.add_entry(&entry_path, &mut reader, Some(meta.len()), false, modified)
     }
 
@@ -935,6 +936,7 @@ impl Archive {
             writer.flush()?;
             // Restore the archived modification time before the handle drops.
             __apply_extract_mtime(writer.get_ref(), entry.modified, opts);
+            __apply_extract_mode(writer.get_ref(), __unix_mode_of(entry.attributes, entry.host_os), opts);
             // PR-7A: propagate Zone.Identifier from source archive.
             // Best-effort — log + continue on ADS failure (likely
             // non-NTFS or owner mismatch). Never aborts extraction.
@@ -1343,6 +1345,58 @@ pub(crate) fn __apply_extract_mtime(
     }
     if let Some(t) = modified {
         let _ = file.set_modified(t);
+    }
+}
+
+/// The Unix permission bits an entry carries, if any.
+/// - tar keeps the mode itself (`HostOs::Unix`).
+/// - The zip reader lists the `st_mode` itself (`ZipFile::unix_mode`); the
+///   lenient zip reader and 7z (with its 0x8000 "Unix extension" flag) keep
+///   the whole external attribute word, `st_mode` in the high 16 bits.
+/// Only a regular-file type with an owner-read bit is trusted, so Windows
+/// attribute words are never read as a mode.
+pub(crate) fn __unix_mode_of(attributes: u32, host_os: crate::entry::HostOs) -> Option<u32> {
+    if host_os == crate::entry::HostOs::Unix {
+        return (attributes != 0).then_some(attributes & 0o7777);
+    }
+    let regular = |m: u32| m & 0o170_000 == 0o100_000 && m & 0o400 != 0;
+    let high = attributes >> 16;
+    if regular(high) {
+        Some(high & 0o7777)
+    } else if high == 0 && regular(attributes) {
+        Some(attributes & 0o7777)
+    } else {
+        None
+    }
+}
+
+/// Give an extracted file the permission bits stored in the archive
+/// (`preserve_permissions`, default true). Only the rwx bits are used, never
+/// setuid, setgid or sticky, and never more than the process umask allows: a
+/// bit is kept only if the file was created with the matching read bit. The
+/// owner keeps read and write so the file can still be replaced or removed.
+/// Best-effort like [`__apply_extract_mtime`].
+#[doc(hidden)]
+pub(crate) fn __apply_extract_mode(file: &std::fs::File, mode: Option<u32>, opts: &ExtractOptions) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if !opts.preserve_permissions {
+            return;
+        }
+        let Some(mode) = mode else { return };
+        let Ok(meta) = file.metadata() else { return };
+        let created = meta.permissions().mode() & 0o777;
+        // What the umask let through at creation (rw), extended to x where r was allowed.
+        let allowed = created | ((created & 0o444) >> 2);
+        let wanted = ((mode & 0o777) | 0o600) & allowed;
+        if wanted != created {
+            let _ = file.set_permissions(std::fs::Permissions::from_mode(wanted));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, mode, opts);
     }
 }
 

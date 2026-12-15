@@ -91,6 +91,28 @@ const DOS_ATTR_DIRECTORY: u32 = 0x10;
 const UNIX_MODE_FILE: u32 = 0o100_644;
 const UNIX_MODE_DIR: u32 = 0o040_755;
 
+/// The permission bits of a source file (rwx only, no setuid, setgid or
+/// sticky), so a script stays runnable after a round trip. `None` off Unix
+/// or when the file can't be read.
+pub(crate) fn source_unix_mode(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// External attributes for a regular file: the Unix mode in the high 16 bits.
+/// Falls back to `-rw-r--r--` when the mode is unknown (in-memory data).
+pub(crate) fn file_external_attr(mode: Option<u32>) -> u32 {
+    mode.map_or(UNIX_MODE_FILE, |m| 0o100_000 | (m & 0o777)) << 16
+}
+
 // === Public types ====================================================
 
 /// Compression method chosen at writer creation. Per-entry dispatch
@@ -166,6 +188,8 @@ pub(crate) struct ZipFileWriter {
     /// Central-directory records, finalized at `finish` time.
     cd: Vec<CdRecord>,
     options: WriterOptions,
+    /// Mode for the next [`Self::add_entry`], set by the caller that knows the source file.
+    pub(crate) next_mode: Option<u32>,
 }
 
 impl ZipFileWriter {
@@ -187,6 +211,7 @@ impl ZipFileWriter {
             cursor: 0,
             cd: Vec::new(),
             options,
+            next_mode: None,
         })
     }
 
@@ -277,7 +302,7 @@ impl ZipFileWriter {
             uncompressed_size: prepared.uncompressed_size,
             lfh_offset,
             is_directory: false,
-            external_attr: UNIX_MODE_FILE << 16,
+            external_attr: prepared.external_attr,
             mtime: prepared.mtime,
             mdate: prepared.mdate,
             used_zip64_extra,
@@ -542,7 +567,7 @@ impl ZipFileWriter {
             uncompressed_size: file_size,
             lfh_offset,
             is_directory: false,
-            external_attr: UNIX_MODE_FILE << 16,
+            external_attr: file_external_attr(source_unix_mode(source_path)),
             mtime,
             mdate,
             used_zip64_extra,
@@ -639,7 +664,7 @@ impl ZipFileWriter {
             uncompressed_size,
             lfh_offset,
             is_directory: false,
-            external_attr: UNIX_MODE_FILE << 16,
+            external_attr: file_external_attr(self.next_mode.take()),
             mtime,
             mdate,
             used_zip64_extra,
@@ -1350,7 +1375,7 @@ impl ZipFileWriter {
             uncompressed_size,
             lfh_offset,
             is_directory: false,
-            external_attr: UNIX_MODE_FILE << 16,
+            external_attr: file_external_attr(source_unix_mode(source_path)),
             mtime,
             mdate,
             used_zip64_extra,
@@ -1383,6 +1408,8 @@ pub(crate) struct PreparedEntry {
     pub deflated: Vec<u8>,
     pub mtime: u16,
     pub mdate: u16,
+    /// External attributes (Unix mode of the source file).
+    pub external_attr: u32,
 }
 
 /// Off-thread encoder — read `file_path`, optionally deflate, and
@@ -1513,6 +1540,7 @@ pub(crate) fn prepare_entry(
         deflated,
         mtime,
         mdate,
+        external_attr: file_external_attr(source_unix_mode(file_path)),
     })
 }
 

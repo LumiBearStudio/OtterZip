@@ -288,6 +288,7 @@ impl SevenZBackend {
                 use std::io::Write as _;
                 writer.flush().map_err(map_sevenz_err_io)?;
                 crate::archive::__apply_extract_mtime(writer.get_ref(), pod.modified, opts);
+                crate::archive::__apply_extract_mode(writer.get_ref(), crate::archive::__unix_mode_of(pod.attributes, pod.host_os), opts);
                 // PR-7A: MOTW propagation. Best-effort.
                 if let Some(payload) = motw_payload {
                     if let Err(e) = crate::motw::write_zone_identifier(&out_path, payload) {
@@ -372,7 +373,8 @@ fn meta_to_entry(entry: &SevenZArchiveEntry, encrypted: bool) -> Entry {
         modified,
         accessed: None,
         created: None,
-        attributes: 0,
+        // Windows attributes; with the 0x8000 flag the high 16 bits hold a Unix st_mode.
+        attributes: if entry.has_windows_attributes { entry.windows_attributes } else { 0 },
         comment: None,
         host_os: HostOs::Unknown,
     }

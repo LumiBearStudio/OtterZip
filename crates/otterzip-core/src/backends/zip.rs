@@ -756,6 +756,7 @@ impl ZipBackend {
                 return;
             }
             crate::archive::__apply_extract_mtime(writer.get_ref(), entry.modified, &opts);
+                crate::archive::__apply_extract_mode(writer.get_ref(), crate::archive::__unix_mode_of(entry.attributes, entry.host_os), &opts);
             // PR-7A: propagate Zone.Identifier from source archive.
             // Best-effort, never aborts the worker.
             if let Some(p) = motw_payload.as_ref() {

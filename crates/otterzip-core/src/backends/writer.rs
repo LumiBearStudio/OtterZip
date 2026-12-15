@@ -55,6 +55,11 @@ pub(crate) trait ArchiveWriter: Send {
     /// writer must not be used further; the outer `Archive` drops it.
     fn commit(self: Box<Self>) -> Result<()>;
 
+    /// The Unix permission bits of the source file for the next
+    /// [`Self::add_entry`]. Writers that store a mode (ZIP) keep it; the rest
+    /// ignore it. Callers that know the source file set this first.
+    fn set_next_unix_mode(&mut self, _mode: Option<u32>) {}
+
     /// Optional: format-specific bulk directory add. Default returns
     /// `None` — the outer [`add_dir_recursive_through`] then drives
     /// the generic per-entry walker. Backends that can parallelise
@@ -349,6 +354,12 @@ impl ArchiveWriter for ZipWriterBackend {
         }
         writer.add_entry(entry_path, data, stamp)?;
         Ok(())
+    }
+
+    fn set_next_unix_mode(&mut self, mode: Option<u32>) {
+        if let Some(writer) = self.inner.as_mut() {
+            writer.next_mode = mode;
+        }
     }
 
     fn queue_removal(&mut self, entry_path: &str) -> Result<()> {
@@ -986,7 +997,18 @@ impl SevenZWriterBackend {
         //     drift. Smaller chunks keep all workers fed when input
         //     entropy varies (the user corpus has both PE binaries
         //     and already-LZMA-packed payloads).
-        let level = 1u32;
+        //
+        // `compression_level` 0 means "let the backend pick" and keeps the
+        // fast preset 1 above. 1..=9 are honoured as LZMA2 presets, so a
+        // caller can trade speed for size (`from_level_mt` widens the chunk
+        // to at least the preset's dictionary). `CompressionMethod::Store`
+        // writes the data uncompressed (7z "Copy").
+        let level = if opts.compression_level == 0 {
+            1u32
+        } else {
+            u32::from(opts.compression_level).clamp(1, 9)
+        };
+        let store = opts.compression == crate::format::CompressionMethod::Store;
         let threads = (num_cpus::get_physical() as u32).clamp(1, 8);
         let chunk_size: u64 = 1024 * 1024; // 1 MiB
 
@@ -1007,8 +1029,17 @@ impl SevenZWriterBackend {
             let aes = sevenz_rust2::encoder_options::AesEncoderOptions::new(
                 sevenz_rust2::Password::from(pw.as_str()),
             );
-            writer.set_content_methods(vec![lzma2.into(), aes.into()]);
+            let content: sevenz_rust2::EncoderConfiguration = if store {
+                sevenz_rust2::EncoderConfiguration::new(sevenz_rust2::EncoderMethod::COPY)
+            } else {
+                lzma2.into()
+            };
+            writer.set_content_methods(vec![content, aes.into()]);
             writer.set_encrypt_header(true);
+        } else if store {
+            writer.set_content_methods(vec![sevenz_rust2::EncoderConfiguration::new(
+                sevenz_rust2::EncoderMethod::COPY,
+            )]);
         } else {
             writer.set_content_methods(vec![lzma2.into()]);
         }
@@ -1019,8 +1050,9 @@ impl SevenZWriterBackend {
             threads,
             chunk_size,
             encrypt,
+            store,
             user_level = opts.compression_level,
-            "sevenz writer configured with multi-thread LZMA2 (tuned for throughput)"
+            "sevenz writer configured with multi-thread LZMA2"
         );
 
         Ok(Self {
@@ -1198,12 +1230,15 @@ impl TarSink for flate2::write::GzEncoder<BufWriter<File>> {
 
 struct TarBuilderHolder {
     builder: Option<tar::Builder<Box<dyn TarSink>>>,
+    /// Mode for the next file, from [`ArchiveWriter::set_next_unix_mode`].
+    next_mode: Option<u32>,
 }
 
 impl TarBuilderHolder {
     fn new(inner: Box<dyn TarSink>) -> Self {
         Self {
             builder: Some(tar::Builder::new(inner)),
+            next_mode: None,
         }
     }
 
@@ -1259,7 +1294,7 @@ impl TarBuilderHolder {
             // Re-bind to a reader over the buffer.
             return self.append_with_buffer(entry_path, &buf, &mut header);
         };
-        header.set_mode(0o644);
+        header.set_mode(self.next_mode.take().unwrap_or(0o644));
         header.set_cksum();
         builder
             .append_data(&mut header, entry_path, payload)
@@ -1273,7 +1308,7 @@ impl TarBuilderHolder {
         buf: &[u8],
         header: &mut tar::Header,
     ) -> Result<()> {
-        header.set_mode(0o644);
+        header.set_mode(self.next_mode.take().unwrap_or(0o644));
         header.set_cksum();
         let builder = self.builder.as_mut().expect("checked above");
         builder
@@ -1321,6 +1356,10 @@ impl ArchiveWriter for TarPlainWriterBackend {
             .add(entry_path, data, size_hint, is_directory, stamp)
     }
 
+    fn set_next_unix_mode(&mut self, mode: Option<u32>) {
+        self.holder.next_mode = mode;
+    }
+
     fn commit(self: Box<Self>) -> Result<()> {
         // finalize() flushes the final block and RETURNS any I/O error
         // (Drop would have swallowed it, reporting a truncated archive as OK).
@@ -1362,6 +1401,10 @@ impl ArchiveWriter for TarGzWriterBackend {
         let stamp = if self.preserve_timestamps { modified } else { None };
         self.holder
             .add(entry_path, data, size_hint, is_directory, stamp)
+    }
+
+    fn set_next_unix_mode(&mut self, mode: Option<u32>) {
+        self.holder.next_mode = mode;
     }
 
     fn commit(self: Box<Self>) -> Result<()> {
@@ -1684,6 +1727,7 @@ fn process_file_entry(
             snapshot: snapshot_template,
             sink: progress,
         };
+        writer.set_next_unix_mode(crate::backends::zip_writer::source_unix_mode(file_path));
         write_result =
             writer.add_entry(entry_name, &mut counting, Some(file_size), false, modified);
     }
@@ -2043,6 +2087,8 @@ pub(crate) struct EncryptedZipWriterBackend {
     /// Owned password copy — `with_aes_encryption` borrows it, so it must
     /// outlive every `start_file`. Zeroized on drop.
     password: Zeroizing<String>,
+    /// Mode for the next file, from [`ArchiveWriter::set_next_unix_mode`].
+    next_mode: Option<u32>,
 }
 
 impl EncryptedZipWriterBackend {
@@ -2080,6 +2126,7 @@ impl EncryptedZipWriterBackend {
             method,
             level,
             password: pw.clone(),
+            next_mode: None,
         })
     }
 }
@@ -2108,10 +2155,11 @@ impl ArchiveWriter for EncryptedZipWriterBackend {
         }
         // Build options borrowing only `self.password` (field-level), so the
         // disjoint `&mut self.inner` borrow below is permitted by NLL.
+        let mode = self.next_mode.take().unwrap_or(0o644);
         let opts = zip::write::SimpleFileOptions::default()
             .compression_method(self.method)
             .compression_level(self.level)
-            .unix_permissions(0o644)
+            .unix_permissions(mode)
             .last_modified_time(stamp)
             .with_aes_encryption(zip::AesMode::Aes256, self.password.as_str());
         let writer = self.inner.as_mut().ok_or(OtterzipError::InvalidArgument(
@@ -2120,6 +2168,10 @@ impl ArchiveWriter for EncryptedZipWriterBackend {
         writer.start_file(entry_path, opts).map_err(map_zip_err)?;
         std::io::copy(data, writer)?;
         Ok(())
+    }
+
+    fn set_next_unix_mode(&mut self, mode: Option<u32>) {
+        self.next_mode = mode;
     }
 
     fn commit(mut self: Box<Self>) -> Result<()> {

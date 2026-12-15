@@ -479,6 +479,7 @@ impl LenientZipBackend {
                         return;
                     }
                     crate::archive::__apply_extract_mtime(writer.get_ref(), entry.modified, &opts);
+                crate::archive::__apply_extract_mode(writer.get_ref(), crate::archive::__unix_mode_of(entry.attributes, entry.host_os), &opts);
 
                     if let Some(p) = motw_payload.as_ref() {
                         if let Err(e) = crate::motw::write_zone_identifier(&out_path, &p[..]) {

@@ -493,13 +493,21 @@ impl RarBackend {
                 // The crate captures the wanted volume name into `user_data.1`
                 // and then `process_file_raw` returns only `user_data.0`,
                 // dropping it on the floor (open_archive.rs:515-527, 542-560).
-                // Reconstruct it from the filename convention instead.
-                expected_name: RarArchive::new(&self.path).nth_part(2).map(|p| {
-                    p.file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned()
-                }),
+                // Reconstruct it from the filename convention instead: the
+                // first part in the series that isn't on disk is the one
+                // unrar was waiting for (parts are read in order).
+                expected_name: {
+                    let set = RarArchive::new(&self.path);
+                    (2..=9999)
+                        .map_while(|n| set.nth_part(n))
+                        .find(|p| !p.exists())
+                        .map(|p| {
+                            p.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned()
+                        })
+                },
             },
             (EOpen, _) => OtterzipError::Io(io::Error::new(
                 io::ErrorKind::NotFound,

@@ -22,7 +22,7 @@
 //!   back to the serial `extract_all` loop, which is fine for the
 //!   one-archive-at-a-time UX we ship today.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -213,7 +213,7 @@ pub(crate) fn open_for_sequential_read(path: &Path) -> io::Result<File> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        OpenOptions::new()
+        std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN)
             .open(path)
