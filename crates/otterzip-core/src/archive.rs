@@ -542,6 +542,39 @@ impl Archive {
             .collect::<Result<Vec<_>>>()?;
         let total_entries = u32::try_from(entries.len()).unwrap_or(u32::MAX);
 
+        // Formats that can check everything in one sequential pass (7z,
+        // where a per-entry read decodes the solid block from its start).
+        let mut seen: u32 = 0;
+        let one_pass = self.reader()?.test_in_one_pass(&mut |path: &str| {
+            seen = seen.saturating_add(1);
+            match progress.as_deref_mut() {
+                Some(sink) => sink.update(&Progress {
+                    bytes_processed: 0,
+                    bytes_total: 0,
+                    entries_processed: seen - 1,
+                    entries_total: total_entries,
+                    current_entry: Some(path.to_string()),
+                    phase: ProgressPhase::Reading,
+                    elapsed: start.elapsed(),
+                    current_entry_bytes_processed: 0,
+                    current_entry_bytes_total: 0,
+                }),
+                None => true,
+            }
+        });
+        if let Some(results) = one_pass {
+            for (path, readable) in results? {
+                if readable {
+                    report.entries_tested += 1;
+                } else {
+                    report.entries_corrupted += 1;
+                    report.corrupted_entries.push(path);
+                }
+            }
+            report.elapsed = start.elapsed();
+            return Ok(report);
+        }
+
         for (i, entry) in entries.iter().enumerate() {
             if let Some(sink) = progress.as_deref_mut() {
                 let snapshot = Progress {

@@ -82,6 +82,18 @@ pub(crate) trait ArchiveBackend: Send {
         None
     }
 
+    /// Optional override: check every file's data in one sequential pass,
+    /// for [`crate::Archive::test`]. Returns `(path, readable)` per file.
+    /// `next` is called with each path first and returns false to cancel.
+    /// Formats whose per-entry read restarts the decoder (solid 7z) use
+    /// this to avoid an O(n²) test.
+    fn test_in_one_pass(
+        &self,
+        _next: &mut dyn FnMut(&str) -> bool,
+    ) -> Option<Result<Vec<(String, bool)>>> {
+        None
+    }
+
     /// Cheap is-anything-encrypted probe. Default impl walks
     /// [`Self::entries`] until one reports encryption; backends with
     /// a faster path override to avoid a multi-second probe on big
