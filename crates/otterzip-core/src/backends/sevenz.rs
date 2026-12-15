@@ -79,17 +79,32 @@ impl ArchiveBackend for SevenZBackend {
     }
 
     fn extract_entry(&self, entry_path: &str, out: &mut dyn std::io::Write) -> Result<u64> {
-        let mut reader = open_reader(&self.path, self.password.as_ref())?;
+        // Decode only the block that holds the entry. Inside a solid block
+        // the files before it are read through (they share one decoder
+        // stream); other blocks, damaged or not, are never touched.
+        let pw = match self.password.as_ref() {
+            Some(p) => Password::from(p.as_str()),
+            None => Password::empty(),
+        };
+        let mut source = File::open(&self.path)?;
+        let archive = sevenz_rust2::Archive::read(&mut source, &pw).map_err(map_sevenz_err)?;
+        let index = archive
+            .files
+            .iter()
+            .position(|f| f.name == entry_path)
+            .ok_or_else(|| OtterzipError::EntryNotFound(entry_path.to_string()))?;
+        let Some(block) = archive.stream_map.file_block_index[index] else {
+            return Ok(0); // a file with no data
+        };
+        let target: *const sevenz_rust2::ArchiveEntry = &archive.files[index];
+        let threads = (num_cpus::get_physical() as u32).clamp(1, 8);
         let mut written: u64 = 0;
-        let target = entry_path.to_string();
         let mut found = false;
-        reader
-            .for_each_entries(|entry, body| {
-                if entry.name == target {
+        sevenz_rust2::BlockDecoder::new(threads, block, &archive, &pw, &mut source)
+            .for_each_entries(&mut |entry, body| {
+                if std::ptr::eq(entry, target) {
                     found = true;
-                    let n = io::copy(body, out).map_err(map_sevenz_err_io)?;
-                    written = n;
-                    // Returning Ok(false) tells sevenz-rust to stop iteration.
+                    written = io::copy(body, out).map_err(map_sevenz_err_io)?;
                     return Ok(false);
                 }
                 skip_body(body)?;
@@ -235,13 +250,13 @@ impl SevenZBackend {
                         target: String::new(),
                     });
                     r.entries_skipped += 1;
-                    skip_body(body)?;
+                    let _ = skip_body(body); // a damaged skipped file must not stop the rest
                     return Ok(true);
                 }
 
                 if opts.skip_macos_metadata && crate::options::is_macos_metadata(&path_str) {
                     report_cell.borrow_mut().entries_skipped += 1;
-                    skip_body(body)?;
+                    let _ = skip_body(body); // a damaged skipped file must not stop the rest
                     return Ok(true);
                 }
 
@@ -264,7 +279,7 @@ impl SevenZBackend {
                                 clamped: dest_root.to_path_buf(),
                             });
                             r.entries_skipped += 1;
-                            skip_body(body)?;
+                            let _ = skip_body(body); // a damaged skipped file must not stop the rest
                             return Ok(true);
                         }
                     };
@@ -294,7 +309,7 @@ impl SevenZBackend {
                         OverwritePolicy::Rename => crate::archive::unique_extract_path(&out_path),
                         OverwritePolicy::IfNewer | OverwritePolicy::AskCallback => {
                             report_cell.borrow_mut().entries_skipped += 1;
-                            skip_body(body)?;
+                            let _ = skip_body(body); // a damaged skipped file must not stop the rest
                             return Ok(true);
                         }
                     }
