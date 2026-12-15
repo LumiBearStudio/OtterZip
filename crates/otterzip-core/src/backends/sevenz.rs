@@ -92,6 +92,7 @@ impl ArchiveBackend for SevenZBackend {
                     // Returning Ok(false) tells sevenz-rust to stop iteration.
                     return Ok(false);
                 }
+                skip_body(body)?;
                 Ok(true)
             })
             .map_err(map_sevenz_err)?;
@@ -99,6 +100,41 @@ impl ArchiveBackend for SevenZBackend {
             return Err(OtterzipError::EntryNotFound(entry_path.to_string()));
         }
         Ok(written)
+    }
+
+    fn test_in_one_pass(
+        &self,
+        next: &mut dyn FnMut(&str) -> bool,
+    ) -> Option<Result<Vec<(String, bool)>>> {
+        let mut reader = match open_reader(&self.path, self.password.as_ref()) {
+            Ok(r) => r,
+            Err(e) => return Some(Err(e)),
+        };
+        let mut results = Vec::new();
+        let mut canceled = false;
+        let walked = reader.for_each_entries(|entry, body| {
+            if entry.is_directory {
+                return Ok(true);
+            }
+            if !next(&entry.name) {
+                canceled = true;
+                return Ok(false);
+            }
+            // The CRC is checked as the last byte is read. With a password,
+            // a failure goes up as the read's own error (sevenz-rust2 turns
+            // it into "bad password"), as a per-entry read would.
+            match io::copy(body, &mut io::sink()) {
+                Ok(_) => results.push((entry.name.clone(), true)),
+                Err(e) if self.password.is_some() => return Err(map_sevenz_err_io(e)),
+                Err(_) => results.push((entry.name.clone(), false)),
+            }
+            Ok(true)
+        });
+        Some(match walked {
+            Err(e) => Err(map_sevenz_err(e)),
+            Ok(_) if canceled => Err(OtterzipError::Canceled),
+            Ok(_) => Ok(results),
+        })
     }
 
     fn open_entry_stream(&self, entry_path: &str) -> Result<Box<dyn Read + Send + '_>> {
@@ -199,11 +235,13 @@ impl SevenZBackend {
                         target: String::new(),
                     });
                     r.entries_skipped += 1;
+                    skip_body(body)?;
                     return Ok(true);
                 }
 
                 if opts.skip_macos_metadata && crate::options::is_macos_metadata(&path_str) {
                     report_cell.borrow_mut().entries_skipped += 1;
+                    skip_body(body)?;
                     return Ok(true);
                 }
 
@@ -226,6 +264,7 @@ impl SevenZBackend {
                                 clamped: dest_root.to_path_buf(),
                             });
                             r.entries_skipped += 1;
+                            skip_body(body)?;
                             return Ok(true);
                         }
                     };
@@ -255,6 +294,7 @@ impl SevenZBackend {
                         OverwritePolicy::Rename => crate::archive::unique_extract_path(&out_path),
                         OverwritePolicy::IfNewer | OverwritePolicy::AskCallback => {
                             report_cell.borrow_mut().entries_skipped += 1;
+                            skip_body(body)?;
                             return Ok(true);
                         }
                     }
@@ -376,6 +416,14 @@ fn meta_to_entry(entry: &SevenZArchiveEntry, encrypted: bool) -> Entry {
         comment: None,
         host_os: HostOs::Unknown,
     }
+}
+
+/// Read an entry's data we don't want to the end. In a solid block every
+/// entry is a slice of one decoder stream, and sevenz-rust2 doesn't skip what
+/// a callback leaves unread: the next entry would start in the middle of this
+/// one and come out wrong (or fail its CRC).
+fn skip_body(body: &mut dyn std::io::Read) -> std::result::Result<(), sevenz_rust2::Error> {
+    io::copy(body, &mut io::sink()).map(|_| ()).map_err(map_sevenz_err_io)
 }
 
 /// 7z stores timestamps as Windows FILETIME (100-ns ticks since 1601-01-01).
